@@ -310,13 +310,13 @@ PluginSettings {
                         Layout.fillWidth: true
                         spacing: 2
                         StyledText {
-                            text: I18n.tr("OSD Width", "VoxType OSD width setting")
+                            text: I18n.tr("OSD Size", "VoxType OSD size setting")
                             font.pixelSize: Theme.fontSizeMedium
                             font.weight: Font.Medium
                             color: Theme.surfaceText
                         }
                         StyledText {
-                            text: I18n.tr("Choose the horizontal size of the OSD", "Description for the VoxType OSD width setting")
+                            text: I18n.tr("Choose the size of the OSD", "Description for the VoxType OSD size setting")
                             font.pixelSize: Theme.fontSizeSmall
                             color: Theme.surfaceVariantText
                             Layout.fillWidth: true
