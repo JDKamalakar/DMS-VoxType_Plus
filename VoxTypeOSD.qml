@@ -31,7 +31,7 @@ PluginComponent {
 
     readonly property real waveformBarWidth: 3
     readonly property real waveformSlotSpacing: 5.5
-    readonly property int waveformBarCount: Math.max(2, Math.floor((waveformBars.width - root.waveformBarWidth) / root.waveformSlotSpacing) + 1)
+    readonly property int waveformBarCount: Math.max(2, Math.floor(((root.isVertical ? waveformBars.height : waveformBars.width) - root.waveformBarWidth) / root.waveformSlotSpacing) + 1)
     readonly property int baseWaveformSampleInterval: 120
     readonly property int statusFailureThreshold: 3
     readonly property int audioBridgeMaxRetries: 5
@@ -50,7 +50,7 @@ PluginComponent {
     }
     readonly property int waveformSampleInterval: Math.round(root.baseWaveformSampleInterval / root.waveformSpeedMultiplier)
     readonly property real waveformGain: {
-        const value = Number(root.pluginData?.waveformSensitivity ?? 5)
+        const value = Number(root.pluginData?.waveformSensitivity ?? 3)
         if (isNaN(value))
             return 5
 
@@ -77,6 +77,11 @@ PluginComponent {
         }
     }
     readonly property bool showWhileTranscribing: root.pluginData?.showWhileTranscribing ?? true
+    readonly property string osdPosition: root.pluginData?.osdPosition ?? "bottom_center"
+    readonly property string osdOrientationSetting: root.pluginData?.osdOrientation ?? "auto"
+    readonly property bool isVertical: osdOrientationSetting === "vertical" || (osdOrientationSetting === "auto" && (osdPosition === "center_left" || osdPosition === "center_right"))
+    readonly property bool isCircleMode: (root.pluginData?.osdWidth ?? "standard") === "small"
+    readonly property bool m3eDesign: root.pluginData?.m3eDesign ?? false
     readonly property bool showCancelButton: root.pluginData?.showCancelButton ?? true
     readonly property bool operationActive: root.currentState === "recording" || root.currentState === "transcribing"
     readonly property bool osdActive: root.currentState === "recording" || (root.currentState === "transcribing" && root.showWhileTranscribing)
@@ -475,7 +480,7 @@ PluginComponent {
             id: activeRing
 
             anchors.fill: parent
-            visible: root.operationActive
+            visible: true
             antialiasing: true
             preferredRendererType: Shape.CurveRenderer
 
@@ -491,7 +496,7 @@ PluginComponent {
                     radiusX: Math.max(1, (Math.min(activeRing.width, activeRing.height) - statusIconItem.ringStrokeWidth) / 2)
                     radiusY: radiusX
                     startAngle: -90
-                    sweepAngle: root.currentState === "recording" ? 360 : 270
+                    sweepAngle: root.currentState === "transcribing" ? 270 : 360
                 }
             }
 
@@ -513,10 +518,60 @@ PluginComponent {
     PanelWindow {
         id: recordingOsd
 
+        property bool isWindowVisible: false
+        property bool isExpanded: false
+        readonly property bool enableBlur: BlurService.enabled && (Theme.connectedSurfaceBlurEnabled !== false)
+
         screen: root.osdScreen || CompositorService.getFocusedScreen()
-        visible: root.osdActive
+        visible: isWindowVisible
         color: "transparent"
         exclusionMode: ExclusionMode.Ignore
+
+        BackgroundEffect.blurRegion: (visible && enableBlur) ? osdBlurRegion : null
+
+        Region {
+            id: osdBlurRegion
+            item: recordingCardPill
+            radius: Math.min(recordingCard.width, recordingCard.height) / 2
+        }
+
+        Connections {
+            target: root
+            function onOsdActiveChanged() {
+                if (root.osdActive) {
+                    collapseAnim.stop()
+                    recordingOsd.isWindowVisible = true
+                    recordingCard.opacity = 1.0
+                    recordingCard.scale = 1.0
+                    expandTimer.restart()
+                } else {
+                    expandTimer.stop()
+                    collapseAnim.restart()
+                }
+            }
+        }
+
+        Timer {
+            id: expandTimer
+            interval: root.isCircleMode ? 400 : 30
+            onTriggered: recordingOsd.isExpanded = true
+        }
+
+        SequentialAnimation {
+            id: collapseAnim
+            PropertyAction { target: recordingOsd; property: "isExpanded"; value: false }
+            PauseAnimation { duration: 240 }
+            ParallelAnimation {
+                NumberAnimation { target: recordingCard; property: "opacity"; to: 0.0; duration: 200; easing.type: Easing.InQuad }
+                NumberAnimation { target: recordingCard; property: "scale"; to: 0.75; duration: 200; easing.type: Easing.InBack }
+            }
+            ScriptAction {
+                script: {
+                    recordingOsd.isWindowVisible = false
+                    BackgroundEffect.blurRegion = null
+                }
+            }
+        }
 
         anchors {
             top: true
@@ -535,64 +590,102 @@ PluginComponent {
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
         mask: Region {
-            item: cancelButton
+            item: root.isCircleMode ? recordingCard : cancelButton
         }
 
         Item {
             id: recordingCard
 
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: root.osdBottomMargin
-            width: Math.min(root.osdWidth, parent.width - Theme.spacingL * 2)
-            height: 64
-            opacity: recordingOsd.visible ? 1 : 0
-            scale: recordingOsd.visible ? 1 : 0.92
+            HoverHandler {
+                id: circleHover
+                enabled: root.isCircleMode && root.showCancelButton
+            }
 
-            ElevationShadow {
-                anchors.fill: parent
-                z: -1
-                level: Theme.elevationLevel3
-                fallbackOffset: 6
-                targetRadius: recordingCard.height / 2
-                targetColor: Theme.readableSurface
-                borderColor: Theme.outlineMedium
-                borderWidth: 1
-                shadowEnabled: Theme.elevationEnabled
+            anchors.left: root.osdPosition.endsWith("_left") ? parent.left : undefined
+            anchors.right: root.osdPosition.endsWith("_right") ? parent.right : undefined
+            anchors.horizontalCenter: (root.osdPosition.endsWith("_center") || root.osdPosition === "center") ? parent.horizontalCenter : undefined
+            anchors.top: root.osdPosition.startsWith("top_") ? parent.top : undefined
+            anchors.bottom: root.osdPosition.startsWith("bottom_") ? parent.bottom : undefined
+            anchors.verticalCenter: (root.osdPosition.startsWith("center_") || root.osdPosition === "center") ? parent.verticalCenter : undefined
+            anchors.leftMargin: root.osdBottomMargin
+            anchors.rightMargin: root.osdBottomMargin
+            anchors.topMargin: root.osdBottomMargin
+            anchors.bottomMargin: root.osdBottomMargin
+            width: (recordingOsd.isExpanded && !root.isCircleMode && !root.isVertical) ? Math.min(root.osdWidth, parent.width - Theme.spacingL * 2) : 64
+            height: (recordingOsd.isExpanded && !root.isCircleMode && root.isVertical) ? Math.min(root.osdWidth, parent.height - Theme.spacingL * 2) : 64
+            opacity: 0.0
+            scale: 0.8
+            clip: true
+
+            Behavior on width {
+                NumberAnimation { duration: 320; easing.type: Easing.OutBack; easing.overshoot: 1.15 }
+            }
+            Behavior on height {
+                NumberAnimation { duration: 320; easing.type: Easing.OutBack; easing.overshoot: 1.15 }
+            }
+            Behavior on opacity {
+                NumberAnimation { duration: 200 }
+            }
+            Behavior on scale {
+                NumberAnimation { duration: 200 }
             }
 
             StyledRect {
+                id: recordingCardPill
                 anchors.fill: parent
-                radius: recordingCard.height / 2
-                color: Theme.readableSurface
+                radius: Math.min(recordingCard.width, recordingCard.height) / 2
+                color: Theme.withAlpha(Theme.readableSurface, recordingOsd.enableBlur ? 0.82 : 0.96)
                 border.width: 1
                 border.color: Theme.outlineMedium
 
-                Row {
+                Grid {
                     anchors.fill: parent
-                    anchors.margins: Theme.spacingM
-                    spacing: Theme.spacingM
+                    anchors.margins: root.isCircleMode ? 10 : (root.isVertical ? 14 : Theme.spacingM)
+                    spacing: root.isCircleMode ? 0 : Theme.spacingM
+                    columns: root.isVertical ? 1 : 3
+                    rows: root.isVertical ? 3 : 1
 
                     Rectangle {
-                        width: 36
-                        height: 36
-                        anchors.verticalCenter: parent.verticalCenter
-                        radius: 18
-                        color: Theme.primaryHover
+                        width: root.isCircleMode ? 44 : 36
+                        height: root.isCircleMode ? 44 : 36
+                        radius: width / 2
+                        color: root.m3eDesign ? Theme.withAlpha(Theme.primary, 0.18) : Theme.primaryHover
+                        border.width: root.m3eDesign ? 1 : 0
+                        border.color: root.m3eDesign ? Theme.withAlpha(Theme.primary, 0.35) : "transparent"
+                        visible: !root.isCircleMode || !recordingOsd.isExpanded || root.currentState === "transcribing"
+                        opacity: (root.isCircleMode && recordingOsd.isExpanded && root.currentState !== "transcribing") ? 0.0 : 1.0
+                        Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutQuad } }
 
                         VoxTypeStatusIcon {
                             anchors.centerIn: parent
                             size: Theme.iconSizeSmall
+                            opacity: root.currentState !== "transcribing" ? 1.0 : 0.0
+                            Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutQuad } }
+                        }
+
+                        DLoadingIndicator {
+                            anchors.centerIn: parent
+                            size: 32
+                            color: Theme.primary
+                            running: root.currentState === "transcribing"
+                            opacity: root.currentState === "transcribing" ? 1.0 : 0.0
+                            Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutQuad } }
                         }
                     }
 
-                    Item {
+                    Rectangle {
                         id: waveformBars
 
-                        width: parent.width - 36 - (root.showCancelButton ? 36 : 0) - parent.spacing * (root.showCancelButton ? 2 : 1)
-                        height: 36
-                        anchors.verticalCenter: parent.verticalCenter
+                        width: root.isCircleMode ? 44 : (root.isVertical ? 36 : (parent.width - 36 - (root.showCancelButton ? 36 : 0) - parent.spacing * (root.showCancelButton ? 2 : 1)))
+                        height: root.isCircleMode ? 44 : (root.isVertical ? (parent.height - 36 - (root.showCancelButton ? 36 : 0) - parent.spacing * (root.showCancelButton ? 2 : 1)) : 36)
+                        radius: root.isCircleMode ? 22 : (root.m3eDesign ? Math.min(width, height) / 2 : 0)
+                        color: root.isCircleMode ? Theme.withAlpha(Theme.primary, 0.12) : (root.m3eDesign ? Theme.withAlpha(Theme.primary, 0.08) : "transparent")
+                        border.width: (root.isCircleMode || root.m3eDesign) ? 1 : 0
+                        border.color: root.isCircleMode ? Theme.withAlpha(Theme.primary, 0.25) : (root.m3eDesign ? Theme.withAlpha(Theme.outline, 0.25) : "transparent")
                         clip: true
+                        visible: !root.isCircleMode || (recordingOsd.isExpanded && root.currentState !== "transcribing" && !circleHover.hovered)
+                        opacity: (recordingOsd.isExpanded && (!root.isCircleMode || (root.currentState !== "transcribing" && !circleHover.hovered))) ? 1.0 : 0.0
+                        Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutQuad } }
 
                         Repeater {
                             model: root.waveformBarCount
@@ -603,12 +696,35 @@ PluginComponent {
                                 required property int index
                                 readonly property real level: waveformBar.index < root.waveformSamples.length ? root.waveformSamples[waveformBar.index] : 0
 
-                                x: waveformBars.width - waveformBar.width - (root.waveformBarCount - 1 - waveformBar.index + root.waveformScrollProgress) * root.waveformSlotSpacing
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: root.waveformBarWidth
-                                height: Math.max(4, waveformBar.level * (waveformBars.height - 4))
-                                radius: waveformBar.width / 2
-                                color: Theme.primary
+                                x: root.isVertical ? (waveformBars.width - waveformBar.width) / 2 : (waveformBars.width - waveformBar.width - (root.waveformBarCount - 1 - waveformBar.index + root.waveformScrollProgress) * root.waveformSlotSpacing)
+                                y: root.isVertical ? (waveformBars.height - waveformBar.height - (root.waveformBarCount - 1 - waveformBar.index + root.waveformScrollProgress) * root.waveformSlotSpacing) : (waveformBars.height - waveformBar.height) / 2
+                                readonly property real maxBarSpan: {
+                                    const span = root.isVertical ? waveformBars.width - 4 : waveformBars.height - 4
+                                    if (root.isCircleMode) {
+                                        const r = waveformBars.width / 2 - 4
+                                        const dx = Math.abs((waveformBar.x + waveformBar.width / 2) - waveformBars.width / 2)
+                                        return Math.max(4, 2 * Math.sqrt(Math.max(0, r * r - dx * dx)))
+                                    }
+                                    if (root.m3eDesign) {
+                                        const r = Math.min(waveformBars.width, waveformBars.height) / 2 - 3
+                                        const pos = root.isVertical ? (waveformBar.y + waveformBar.height / 2) : (waveformBar.x + waveformBar.width / 2)
+                                        const total = root.isVertical ? waveformBars.height : waveformBars.width
+                                        const distFromEdge = Math.min(pos, total - pos)
+                                        if (distFromEdge < r) {
+                                            const d = r - distFromEdge
+                                            return Math.max(4, 2 * Math.sqrt(Math.max(0, r * r - d * d)))
+                                        }
+                                    }
+                                    return span
+                                }
+                                width: root.isVertical ? Math.max(4, waveformBar.level * maxBarSpan) : root.waveformBarWidth
+                                height: root.isVertical ? root.waveformBarWidth : Math.max(4, waveformBar.level * maxBarSpan)
+                                radius: root.waveformBarWidth / 2
+                                color: {
+                                    if (!root.m3eDesign) return Theme.primary
+                                    const seq = [Theme.primary, Theme.secondary, Theme.tertiary]
+                                    return Qt.lighter(seq[waveformBar.index % 3], 1.15)
+                                }
                             }
                         }
                     }
@@ -616,13 +732,24 @@ PluginComponent {
                     Rectangle {
                         id: cancelButton
 
-                        visible: root.showCancelButton
-                        width: root.showCancelButton ? 36 : 0
-                        height: root.showCancelButton ? 36 : 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        radius: 18
-                        color: cancelArea.containsMouse ? Theme.errorHover : Theme.withAlpha(Theme.errorHover, 0)
-                        opacity: cancelProcess.running ? 0.5 : 1
+                        visible: root.showCancelButton && (!root.isCircleMode || circleHover.hovered)
+                        width: root.showCancelButton ? (root.isCircleMode ? 44 : 36) : 0
+                        height: root.showCancelButton ? (root.isCircleMode ? 44 : 36) : 0
+                        radius: cancelArea.pressed ? 10 : (root.isCircleMode ? 22 : 18)
+                        Behavior on radius { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                        clip: true
+                        color: cancelArea.containsMouse ? Theme.errorHover : (root.m3eDesign ? Theme.withAlpha(Theme.error, 0.18) : Theme.withAlpha(Theme.error, 0.14))
+                        border.width: root.m3eDesign ? 1 : 0
+                        border.color: root.m3eDesign ? Theme.withAlpha(Theme.error, 0.35) : "transparent"
+                        opacity: (recordingOsd.isExpanded && (!root.isCircleMode || circleHover.hovered)) ? (cancelProcess.running ? 0.5 : 1) : 0.0
+                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutQuad } }
+
+                        DRipple {
+                            id: cancelRipple
+                            anchors.fill: parent
+                            anchors.margins: cancelButton.border.width
+                            rippleColor: Theme.error
+                        }
 
                         DIcon {
                             anchors.centerIn: parent
@@ -638,6 +765,7 @@ PluginComponent {
                             enabled: root.osdActive && !cancelProcess.running
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
+                            onPressed: mouse => cancelRipple.trigger(mouse.x, mouse.y)
                             onClicked: root.cancelCurrentOperation()
                         }
 

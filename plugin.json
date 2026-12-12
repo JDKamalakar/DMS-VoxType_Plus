@@ -9,7 +9,6 @@
   "capabilities": ["monitoring"],
   "component": "./VoxTypeOSD.qml",
   "settings": "./VoxTypeOSDSettings.qml",
-  "startupCheck": "./StartupCheck.qml",
   "requires_dms": ">=2.0.0",
   "dependencies": ["voxtype", "voxtype-audio-bridge"],
   "permissions": ["settings_read", "settings_write", "process"]
